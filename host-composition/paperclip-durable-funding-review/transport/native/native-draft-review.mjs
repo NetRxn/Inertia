@@ -16,6 +16,8 @@ export function validateEditorialResult(input,subject){
  if(!exact(input,['outcome','findings','rationale','documentId','revisionId','bodySha256'])||Buffer.byteLength(JSON.stringify(input))>128*1024||!['changes_requested','no_changes_required'].includes(input.outcome)||!text(input.rationale)||!Array.isArray(input.findings)||input.findings.length>100||input.findings.some(f=>!text(f,5000))||input.outcome==='changes_requested'&&!input.findings.length||input.outcome==='no_changes_required'&&input.findings.length||['documentId','revisionId','bodySha256'].some(k=>input[k]!==subject[k]))deny();
  return {...structuredClone(input),contract_version:EDITORIAL_CONTRACT,packet_approval:false,business_complete:false};
 }
+// This admits the assigned editorial child only. A producer in review may
+// still be held by an independent confirmation or other native authority.
 export function selectDraftReviewAdmission(rows,binding,policy,nativeReview,context,root,parent){
  if(nativeReview)return null;
  const all=rows.filter(r=>r.pluginKey==='netrxn.inertia'&&r.config?.nativeCaseWork?.enabled===true);
@@ -29,7 +31,7 @@ export function selectDraftReviewAdmission(rows,binding,policy,nativeReview,cont
  ||a.adapterConfig?.provider!=='codex'||a.adapterConfig?.engine!=='cli'||a.adapterConfig?.disableCommandExecution!==true||a.adapterConfig?.codexPermissionMode!=='never'||a.adapterConfig?.dangerouslyBypassApprovalsAndSandbox!==false||a.adapterConfig?.dangerouslyBypassSandbox===true||a.adapterConfig?.nativeCoordinator!==undefined||Object.hasOwn(a.adapterConfig,'args')||Object.hasOwn(a.adapterConfig,'extraArgs')
  ||policy?.version!==1||policy.role!=='worker'||sourceHash(normalize(policy))!==sourceHash(normalize(a.adapterConfig.nativeFunding))||policy.portfolioRootIssueId!==c.rootIssueId||!policy.issueIds?.includes(c.rootIssueId)||!policy.projectIds?.includes(c.rootProjectId)||!policy.projectIds?.includes(c.projectId)
  ||!root||root.id!==c.rootIssueId||root.companyId!==binding.companyId||root.projectId!==c.rootProjectId||root.hiddenAt||['done','cancelled'].includes(root.status)
- ||!parent||parent.companyId!==binding.companyId||parent.projectId!==c.projectId||parent.parentId!==root.id||parent.hiddenAt||!['todo','in_progress','blocked'].includes(parent.status)||parent.workMode!=='standard'||parent.assigneeAgentId!==c.producer.agentId||parent.originKind!=='manual'||!parent.originId?.startsWith(prefix)
+ ||!parent||parent.companyId!==binding.companyId||parent.projectId!==c.projectId||parent.parentId!==root.id||parent.hiddenAt||!['todo','in_progress','in_review','blocked'].includes(parent.status)||parent.workMode!=='standard'||parent.assigneeAgentId!==c.producer.agentId||parent.originKind!=='manual'||!parent.originId?.startsWith(prefix)
  ||!bodySha256||i.createdByAgentId!==c.producer.agentId||!text(i.originRunId,128)||i.id!==binding.issueId||i.parentId!==parent.id||i.companyId!==binding.companyId||i.projectId!==c.projectId||i.hiddenAt||i.workMode!=='standard'||i.status!=='in_progress'||i.executionRunId!==binding.runId||i.assigneeAgentId!==binding.agentId
  ||r.id!==binding.runId||r.companyId!==binding.companyId||r.agentId!==binding.agentId||r.nativeIssueId!==binding.issueId||r.runtimeMode!=='native'||r.status!=='running'||r.finishedAt)deny();
  const caseBindingId=parent.originId.slice(prefix.length);if(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(caseBindingId))deny();
