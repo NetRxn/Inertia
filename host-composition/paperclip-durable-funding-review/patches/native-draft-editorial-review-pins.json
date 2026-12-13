@@ -83,9 +83,9 @@
   },
   "newFiles": {
     "dist/services/native-runtime/native-draft-review.mjs": {
-      "candidate_sha256": "6564881ef4123dcdbe8a1f3f41c61980f713958d2b032b1be5930c1817989c44"
+      "candidate_sha256": "43c4459b3befd2511c61d7e35c3de5f75b51d95f17031916098a1cea00f6c223"
     }
   },
   "patch": "native-draft-editorial-review.patch",
-  "patch_sha256": "514c779d9a91fae33faa76648622604df6858666e6656a4aa2b69a98645d21d4"
+  "patch_sha256": "c20c24896cd83e08685a94d1ec8e04e905849762b95e6551735321794894d062"
 }
