@@ -7,7 +7,7 @@ const load=p=>import(pathToFileURL(native+'/'+p)),local=p=>import(pathToFileURL(
 const{PaperclipRunnerToolAuthority}=await local('services/native-runtime/paperclip-runner-tool-authority.js'),{readTaskProjectAdmission,CASE_PROJECTED_TOOL}=await local('services/native-runtime/native-case-work-tools.mjs'),{createAssignedMcpTools,registerAssignedMcpGateway}=await local('services/native-runtime/assigned-mcp-tools.js'),{createPluginToolDispatcher}=await local('services/plugin-tool-dispatcher.js'),{createToolGatewayService}=await local('services/tool-gateway.js'),{buildPaperclipRuntimeMcpServers}=await local('services/heartbeat.js'),{manifest}=await import(pathToFileURL(pluginRoot+'/dist/src/manifest.js'));
 const pg=await startEmbeddedPostgresTestDatabase('case-work-native-'),db=createDb(pg.connectionString),pluginId=randomUUID();await db.insert(s.plugins).values({id:pluginId,pluginKey:'netrxn.inertia',packageName:'synthetic-source',version:'0.1.0',status:'ready',manifestJson:manifest});test.after(async()=>pg.cleanup());
 
-for(const [outcome,hold,parentStatus] of [['changes_requested',null,'in_progress'],['no_changes_required',null,'in_review'],['changes_requested','human','in_review'],['changes_requested','dependency','blocked'],['changes_requested','approval','in_review']])test('exact editorial draft '+outcome+' '+hold+' '+parentStatus+' reads, atomic receipt and ordinary native dependency callback',async()=>{
+for(const [outcome,hold,parentStatus,scenario] of [['changes_requested',null,'in_progress'],['no_changes_required',null,'in_review'],['changes_requested','human','in_review'],['changes_requested','dependency','blocked'],['changes_requested','approval','in_review'],['changes_requested',null,'in_progress','revision']])test(scenario==='revision'?'Materially changed editorial draft receives a distinct, deduplicated review':'exact editorial draft '+outcome+' '+hold+' '+parentStatus+' reads, atomic receipt and ordinary native dependency callback',async()=>{
  const {heartbeatService,startTaskDrain,stopTaskDrain}=await local('services/heartbeat.js');startTaskDrain();test.after(()=>stopTaskDrain());const heartbeat=heartbeatService(db);
  const {documentService}=await local('services/documents.js');const{createHash}=await import('node:crypto');
  const companyId=randomUUID(),P=randomUUID(),Q=randomUUID(),rootId=randomUUID(),caseId=randomUUID(),coId=randomUUID(),betaId=randomUUID(),alphaId=randomUUID(),charlieId=randomUUID(),runId=randomUUID(),proposal='a'.repeat(64);
@@ -47,6 +47,7 @@ for(const [outcome,hold,parentStatus] of [['changes_requested',null,'in_progress
  const created=await producer.execute(request);assert(created.task.id);const child=(await db.select().from(s.issues).where(eq(s.issues.id,created.task.id)))[0];assert.equal(child.parentId,caseId);assert.equal(child.assigneeAgentId,charlieId);assert.match(child.originId,/:draft-review:/);
  const duplicate=await producer.execute({...request,callId:randomUUID()});assert.equal(duplicate.task.id,child.id);
  await assert.rejects(()=>producer.execute({...request,callId:randomUUID(),arguments:{...request.arguments,bodySha256:'b'.repeat(64)}}),/scope_denied/);
+ if(scenario==='revision'){const changedBody=body+'Materially changed draft',changedKey=EDITORIAL_DOCUMENT_PREFIX+'0000000002';await documentService(db).upsertIssueDocument({issueId:caseId,key:changedKey,format:'markdown',body:changedBody,createdByAgentId:betaId});const changed=await documentService(db).getIssueDocumentByKey(caseId,changedKey);const revisionRequest={...request,callId:randomUUID(),arguments:{purpose:'draft_review',documentId:changed.id,revisionId:changed.latestRevisionId,bodySha256:editorialDraftHash(changedBody)}};const separate=await producer.execute(revisionRequest);assert.notEqual(separate.task.id,child.id,'Materially changed bytes require their own review');assert.equal((await producer.execute({...revisionRequest,callId:randomUUID()})).task.id,separate.task.id);return;}
  await documentService(db).upsertIssueDocument({issueId:caseId,key:document.key,format:'markdown',body,baseRevisionId:document.latestRevisionId,createdByUserId:human});
  const sameBodyRevision=await documentService(db).getIssueDocumentByKey(caseId,document.key);assert.equal(sameBodyRevision.latestRevisionNumber,2);
  assert.equal((await producer.execute({...request,callId:randomUUID(),arguments:{...request.arguments,revisionId:sameBodyRevision.latestRevisionId}})).task.id,child.id,'Same bytes/new native revision must reuse the existing review');
@@ -81,7 +82,6 @@ for(const [outcome,hold,parentStatus] of [['changes_requested',null,'in_progress
  const verdict={documentId:subject.documentId,revisionId:subject.revisionId,bodySha256,outcome,findings:outcome==='changes_requested'?['Use a consistent proposed budget across the narrative and schedule.']:[],rationale:'Independent editorial critique; not packet approval.'};
  const changedKey=EDITORIAL_DOCUMENT_PREFIX+'0000000002',changedBody=body+'Materially changed draft';
  await documentService(db).upsertIssueDocument({issueId:caseId,key:changedKey,format:'markdown',body:changedBody,createdByAgentId:betaId});
- if(parentStatus==='in_progress'&&!hold){const changed=await documentService(db).getIssueDocumentByKey(caseId,changedKey);const separate=await producer.execute({...request,callId:randomUUID(),arguments:{purpose:'draft_review',documentId:changed.id,revisionId:changed.latestRevisionId,bodySha256:editorialDraftHash(changedBody)}});assert.notEqual(separate.task.id,child.id,'Materially changed bytes require their own review');}
  await assert.rejects(()=>reviewer.execute({tool:'record_draft_review',callId:randomUUID(),arguments:{...verdict,bodySha256:editorialDraftHash(body+'Materially changed draft')}}),/scope_denied/);
  const recordWithExclusion=async()=>{
   const name='editorial_gate_'+companyId.replaceAll('-','');
@@ -127,6 +127,14 @@ for(const [outcome,hold,parentStatus] of [['changes_requested',null,'in_progress
   if(hold==='human')await db.update(s.issueThreadInteractions).set({status:'resolved'}).where(eq(s.issueThreadInteractions.issueId,caseId));else if(hold==='approval')await db.update(s.approvals).set({status:'approved'}).where(eq(s.approvals.id,approvalId));else{const{issueService}=await local('services/issues.js');await issueService(db).update(sibling,{status:'done'});}
   await heartbeat.dispatchPendingNativeStatusWakeups({companyId});
   const released=(await db.select().from(s.agentWakeupRequests).where(eq(s.agentWakeupRequests.agentId,betaId))).find(w=>String(w.requestedByActorId??'')==='native-status-wake-dispatch:'+intent.id);assert(released?.runId);const returned=(await db.select().from(s.heartbeatRuns).where(eq(s.heartbeatRuns.id,released.runId)))[0];assert.equal(returned.responsibleUserId,human);assert.equal(returned.status,'queued');
+ }
+ // The active-run case may durably defer dispatch until the previous Beta turn ends.
+ if(!hold&&delivery?.status==='deferred_issue_execution'){
+  assert.equal(delivery.runId,null);
+  await db.update(s.heartbeatRuns).set({status:'succeeded',finishedAt:new Date()}).where(eq(s.heartbeatRuns.id,runId));
+  const {createWakeQueue}=await local('modules/wake-queue/index.js');
+  const queue=createWakeQueue(db,{resolveResponsibleUserId:async()=>human,getRoutineEnv:async()=>null,resolveSessionBeforeForWakeup:async()=>null});
+  await queue.releaseIssueExecution({companyId,runId,now:new Date(),suppressImmediateRecovery:true});
  }
  // A recreated service may replay dispatch, but the committed editorial intent delivers only once.
  await heartbeatService(db).dispatchPendingNativeStatusWakeups({companyId});
